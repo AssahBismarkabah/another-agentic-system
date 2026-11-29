@@ -2457,6 +2457,7 @@ auth:
         use orch_core::AccessTier;
         let user = orch_core::UserId::new("a@example.com");
         let principal = |roles: &[&str]| orch_ports::Principal {
+            subject: None,
             roles: roles.iter().map(|r| orch_ports::Role::new(*r)).collect(),
             ..orch_ports::Principal::of(user.clone())
         };
@@ -2526,6 +2527,7 @@ auth:
         let mine = Resource::Thread { owner: &user };
         let theirs = Resource::Thread { owner: &other };
         let principal = |roles: &[&str]| orch_ports::Principal {
+            subject: None,
             roles: roles.iter().map(|r| orch_ports::Role::new(*r)).collect(),
             ..orch_ports::Principal::of(user.clone())
         };
@@ -5645,6 +5647,7 @@ secrets:
             use orch_app::{Permission, Resource};
             let user = orch_core::UserId::new("a@example.com");
             let principal = |roles: &[&str]| orch_ports::Principal {
+                subject: None,
                 roles: roles.iter().map(|r| orch_ports::Role::new(*r)).collect(),
                 ..orch_ports::Principal::of(user.clone())
             };
@@ -5688,6 +5691,7 @@ auth:
             use orch_app::{Permission, Resource};
             let user = orch_core::UserId::new("a@example.com");
             let principal = |roles: &[&str]| orch_ports::Principal {
+                subject: None,
                 roles: roles.iter().map(|r| orch_ports::Role::new(*r)).collect(),
                 ..orch_ports::Principal::of(user.clone())
             };
