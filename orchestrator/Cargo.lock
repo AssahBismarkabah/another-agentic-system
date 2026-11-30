@@ -3351,6 +3351,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "orch-provisioner-dac-plane"
+version = "0.1.0"
+dependencies = [
+ "orch-core",
+ "orch-ports",
+ "reqwest",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "orch-provisioner-platform"
 version = "0.1.0"
 dependencies = [
