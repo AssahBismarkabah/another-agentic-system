@@ -3137,3 +3137,87 @@ async fn an_own_agent_that_lists_a_tier_gets_the_message_under_it() {
     token.cancel();
     let _ = task.await;
 }
+
+struct PrivateRoutes(MemoryProvisioner);
+
+impl AgentProvisioner for PrivateRoutes {
+    async fn ensure_ready(
+        &self,
+        owner: &AgentOwner,
+        kind: AgentKind,
+        account: &AccountId,
+    ) -> Result<ProvisionedAgent, ProvisionError> {
+        self.0.ensure_ready(owner, kind, account).await
+    }
+    async fn state(
+        &self,
+        owner: &AgentOwner,
+        kind: AgentKind,
+    ) -> Result<Option<AgentState>, ProvisionError> {
+        self.0.state(owner, kind).await
+    }
+    async fn suspend(
+        &self,
+        owner: &AgentOwner,
+        kind: AgentKind,
+        account: &AccountId,
+    ) -> Result<(), ProvisionError> {
+        self.0.suspend(owner, kind, account).await
+    }
+    async fn delete(&self, owner: &AgentOwner, kind: AgentKind) -> Result<(), ProvisionError> {
+        self.0.delete(owner, kind).await
+    }
+    async fn route(
+        &self,
+        owner: &AgentOwner,
+        kind: AgentKind,
+        account: &AccountId,
+    ) -> Result<orch_ports::ProvisionedRoute, ProvisionError> {
+        let endpoint = (owner == &Provisioning::owner_of(&alice())
+            && account.as_str() == alice().as_str())
+        .then(|| {
+            orch_ports::AgentEndpoint::pinned_a2a(
+                AgentId::new(kind.agent_name(owner)),
+                "https://private.example/card.json".to_owned(),
+                "https://private.example/rpc".to_owned(),
+                "fixture-bearer".to_owned(),
+            )
+        });
+        Ok(orch_ports::ProvisionedRoute::Private(endpoint))
+    }
+}
+
+#[tokio::test]
+async fn dispatch_uses_the_private_owner_route_and_refuses_registry_fallback() {
+    let w = World::new();
+    let app = w.app_with_directory(
+        AppConfig {
+            stream_poll: Duration::from_millis(100),
+            provisioning: Some(Provisioning::new(
+                PrivateRoutes(MemoryProvisioner::new()),
+                [AgentKind::Coder],
+                BOUND,
+            )),
+            ..AppConfig::default()
+        },
+        directory_with_own_agents(),
+    );
+    let worker = spawn_dispatcher(&app, fast(), "private");
+    let alice_task = create(&app, &alice(), "coder", "echo private").await;
+    wait_state(&app, &alice(), alice_task.id, ThreadState::Done).await;
+
+    // Bob has a registry entry under the same id. A missing private endpoint must never use it.
+    let bob_task = create(&app, &bob(), "coder", "echo not routed").await;
+    wait_state(&app, &bob(), bob_task.id, ThreadState::Failed).await;
+
+    let shared = create(&app, &bob(), "plain", "echo shared").await;
+    wait_state(&app, &bob(), shared.id, ThreadState::Done).await;
+    assert_eq!(
+        sent_to(&w),
+        [
+            AgentKind::Coder.agent_name(&owner(&alice())),
+            "plain".to_owned()
+        ]
+    );
+    worker.shutdown().await;
+}

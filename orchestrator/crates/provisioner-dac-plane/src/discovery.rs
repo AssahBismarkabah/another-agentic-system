@@ -115,20 +115,10 @@ impl A2aDiscovery {
         snapshot: &AgentSnapshot,
         token: &SecretString,
     ) -> Result<A2aRoute, DiscoveryError> {
-        if snapshot.state != AgentState::Active
-            || snapshot.revision.tenant_id != tenant
-            || snapshot.revision.agent_id != agent
-        {
+        if snapshot.state != AgentState::Active {
             return Err(DiscoveryError::InactiveBinding);
         }
-        let path = format!("/a2a/v1/tenants/{tenant}/agents/{agent}");
-        let mut card_url = self.origin.clone();
-        card_url.set_path(&format!("{path}/.well-known/agent-card.json"));
-        let mut rpc_url = self.origin.clone();
-        rpc_url.set_path(&format!("{path}/rpc"));
-        if snapshot.card_url.as_ref() != Some(&card_url) {
-            return Err(DiscoveryError::InvalidCardUrl);
-        }
+        let A2aRoute { card_url, rpc_url } = self.bound_route(tenant, agent, snapshot)?;
 
         let response = self
             .http
@@ -156,6 +146,31 @@ impl A2aDiscovery {
         if probe.jsonrpc != "2.0" || probe.id != 1 || probe.error.code != -32001 {
             return Err(DiscoveryError::InvalidProbe);
         }
+        Ok(A2aRoute { card_url, rpc_url })
+    }
+
+    // Suspended agents keep their route for accepted work, including observation and cancellation.
+    pub(crate) fn bound_route(
+        &self,
+        tenant: Uuid,
+        agent: Uuid,
+        snapshot: &AgentSnapshot,
+    ) -> Result<A2aRoute, DiscoveryError> {
+        if snapshot.state == AgentState::Retired
+            || snapshot.revision.tenant_id != tenant
+            || snapshot.revision.agent_id != agent
+        {
+            return Err(DiscoveryError::InactiveBinding);
+        }
+        let path = format!("/a2a/v1/tenants/{tenant}/agents/{agent}");
+        let mut card_url = self.origin.clone();
+        card_url.set_path(&format!("{path}/.well-known/agent-card.json"));
+        let mut rpc_url = self.origin.clone();
+        rpc_url.set_path(&format!("{path}/rpc"));
+        if snapshot.card_url.as_ref() != Some(&card_url) {
+            return Err(DiscoveryError::InvalidCardUrl);
+        }
+
         Ok(A2aRoute { card_url, rpc_url })
     }
 }

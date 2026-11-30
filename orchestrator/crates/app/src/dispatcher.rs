@@ -958,8 +958,12 @@ impl<P: Ports, B: RunBindings> Dispatcher<P, B> {
             }
         }
         let mut own_unlisted = false;
-        let endpoint = match self.app.resolve_agent(lookup).await {
-            Ok(Some(entry)) => entry.endpoint,
+        let endpoint = match self
+            .app
+            .dispatch_endpoint(&thread.owner, &binding.agent_id, route.as_ref())
+            .await
+        {
+            Ok(Some(endpoint)) => endpoint,
             // a stop for an agent the platform does not list: `cancel` decides it, never waking the
             // agent (a task running at it cannot be reached; none running is nothing to stop)
             Ok(None) if route.is_some() && matches!(row.payload, OutboxPayload::Cancel { .. }) => {

@@ -17,12 +17,15 @@ An agent is ready after an authenticated A2A read succeeds on that exact route. 
 reuses the record on resume and stops admission of new work. Deletion retires the record.
 There is no process-local index to rebuild after a restart.
 
-The composition root still needs an owner-aware registry route for these records. Resolve
-it only for the owner of the thread or an internal dispatch already authorized for that
-owner. The general registry's role-based audiences do not express this binding. The
-A2A driver must pin the JSON-RPC URL when reading each fresh card before sending the
-service credential. Verify a live task through the composed orchestrator with the existing
-provisioner enabled alongside dac-plane.
+The dispatcher resolves private endpoints using the stored thread owner and agent kind.
+The provisioner checks the stored billing account and derives the card and JSON-RPC URLs
+from the configured A2A origin, tenant and record. These endpoints stay outside the
+shared registry. The A2A client verifies the exact JSON-RPC URL in each fresh card and
+disables redirects for pinned endpoints. Other provisioners can keep using registry routes.
+
+The binary still needs deployment configuration that selects a backend for each owner
+served by the provisioned agent kind. That selection must stay stable across the API
+and workers. Verify a task through the deployed orchestrator with both backends enabled.
 
 `cargo test -p orch-provisioner-dac-plane` runs the offline checks. The ignored Surface API
 tests exercise the Rust client and native port against a disposable HTTPS deployment.

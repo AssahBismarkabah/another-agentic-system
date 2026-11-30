@@ -2,10 +2,11 @@
 
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
-use orch_core::AccountId;
+use orch_core::{AccountId, AgentId};
 use orch_ports::{
-    AgentKind, AgentOwner, AgentProvisioner, AgentState, BlockedReason, PlatformCredentials,
-    PlatformCredentialsError, ProvisionError, ProvisionedAgent,
+    AgentEndpoint, AgentKind, AgentOwner, AgentProvisioner, AgentState, BlockedReason,
+    PlatformCredentials, PlatformCredentialsError, ProvisionError, ProvisionedAgent,
+    ProvisionedRoute,
 };
 use reqwest::{Method, StatusCode};
 use secrecy::{ExposeSecret, SecretString};
@@ -272,6 +273,37 @@ impl AgentProvisioner for DacPlaneProvisioner {
             name,
             state: AgentState::Ready,
         })
+    }
+
+    async fn route(
+        &self,
+        owner: &AgentOwner,
+        kind: AgentKind,
+        account: &AccountId,
+    ) -> Result<ProvisionedRoute, ProvisionError> {
+        if !self.profiles.contains_key(&kind) {
+            return Err(ProvisionError::Invalid);
+        }
+        let name = kind.agent_name(owner);
+        let Some(record) = self.records(&name).await?.0 else {
+            return Ok(ProvisionedRoute::Private(None));
+        };
+        let current = self.snapshot(record).await?;
+        if current.state == RecordState::Retired {
+            return Ok(ProvisionedRoute::Private(None));
+        }
+        check_account(&current, account)?;
+        let route = self
+            .discovery
+            .bound_route(self.client.tenant, current.revision.agent_id, &current)
+            .map_err(|_| ProvisionError::Invalid)?;
+        let token = self.token().await?;
+        Ok(ProvisionedRoute::Private(Some(AgentEndpoint::pinned_a2a(
+            AgentId::new(name),
+            route.card_url.into(),
+            route.rpc_url.into(),
+            token.expose_secret().to_owned(),
+        ))))
     }
 
     async fn state(

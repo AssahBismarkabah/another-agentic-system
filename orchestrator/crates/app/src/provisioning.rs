@@ -29,7 +29,7 @@ use futures::future::BoxFuture;
 use orch_core::{AccountId, AgentId, UserId};
 use orch_ports::{
     AgentKind, AgentOwner, AgentProvisioner, AgentState, ProvisionError, ProvisionedAgent,
-    account_of,
+    ProvisionedRoute, account_of,
 };
 use sha2::{Digest, Sha256};
 use tokio::sync::watch;
@@ -61,6 +61,13 @@ trait ErasedProvisioner: Send + Sync {
         kind: AgentKind,
         account: &'a AccountId,
     ) -> BoxFuture<'a, Result<ProvisionedAgent, ProvisionError>>;
+
+    fn route<'a>(
+        &'a self,
+        owner: &'a AgentOwner,
+        kind: AgentKind,
+        account: &'a AccountId,
+    ) -> BoxFuture<'a, Result<ProvisionedRoute, ProvisionError>>;
 }
 
 impl<T: AgentProvisioner> ErasedProvisioner for T {
@@ -71,6 +78,15 @@ impl<T: AgentProvisioner> ErasedProvisioner for T {
         account: &'a AccountId,
     ) -> BoxFuture<'a, Result<ProvisionedAgent, ProvisionError>> {
         Box::pin(AgentProvisioner::ensure_ready(self, owner, kind, account))
+    }
+
+    fn route<'a>(
+        &'a self,
+        owner: &'a AgentOwner,
+        kind: AgentKind,
+        account: &'a AccountId,
+    ) -> BoxFuture<'a, Result<ProvisionedRoute, ProvisionError>> {
+        Box::pin(AgentProvisioner::route(self, owner, kind, account))
     }
 }
 
@@ -194,6 +210,38 @@ impl Provisioning {
     pub(crate) fn own_agent_id(&self, user: &UserId, names: &[AgentId]) -> Option<AgentId> {
         let kind = self.kind_of(names)?;
         Some(AgentId::new(kind.agent_name(&Self::owner_of(user))))
+    }
+
+    pub(crate) async fn dispatch_route(
+        &self,
+        user: &UserId,
+        names: &[AgentId],
+        recorded: &AgentId,
+    ) -> Result<ProvisionedRoute, AppError> {
+        let Some(kind) = self.kind_of(names) else {
+            return Ok(ProvisionedRoute::Registry);
+        };
+        let owner = Self::owner_of(user);
+        let account = account_of(user).map_err(|_| AppError::Provisioning {
+            kind: kind.prefix(),
+            source: ProvisionError::AccountNotOpaque,
+        })?;
+        let route = self
+            .inner
+            .route(&owner, kind, &account)
+            .await
+            .map_err(|source| AppError::Provisioning {
+                kind: kind.prefix(),
+                source,
+            })?;
+        Ok(match route {
+            ProvisionedRoute::Private(Some(endpoint))
+                if recorded.as_str() != kind.agent_name(&owner) || endpoint.id != *recorded =>
+            {
+                ProvisionedRoute::Private(None)
+            }
+            route => route,
+        })
     }
 
     /// Makes or resumes the person's agent for a message to the agent known by `names` and waits

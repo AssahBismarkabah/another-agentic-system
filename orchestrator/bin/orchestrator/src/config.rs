@@ -3815,7 +3815,10 @@ mod tests {
 
     /// The card URL and bearer of an A2A endpoint.
     fn a2a(endpoint: &AgentEndpoint) -> (&str, Option<&str>) {
-        let AgentTransport::A2a { card_url, bearer } = &endpoint.transport else {
+        let AgentTransport::A2a {
+            card_url, bearer, ..
+        } = &endpoint.transport
+        else {
             panic!("expected an A2A endpoint, got {endpoint:?}");
         };
         (card_url, bearer.as_deref())

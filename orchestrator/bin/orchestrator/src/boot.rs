@@ -558,9 +558,9 @@ async fn setup(cfg: &Config) -> anyhow::Result<Shared> {
     for agent in &cfg.agents {
         let e = &agent.endpoint;
         match &e.transport {
-            AgentTransport::A2a { card_url, bearer }
-                if bearer.is_some() && card_url.starts_with("http://") =>
-            {
+            AgentTransport::A2a {
+                card_url, bearer, ..
+            } if bearer.is_some() && card_url.starts_with("http://") => {
                 tracing::warn!(agent = %e.id, "a bearer token is sent to this agent over plain http");
             }
             AgentTransport::A2a { .. } | AgentTransport::Local { .. } => {}

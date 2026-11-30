@@ -773,6 +773,26 @@ impl<P: Ports> App<P> {
         provisioning.own_agent_id(user, &self.agent_names(agent))
     }
 
+    pub(crate) async fn dispatch_endpoint(
+        &self,
+        owner: &UserId,
+        target: &AgentId,
+        route: Option<&AgentId>,
+    ) -> Result<Option<orch_ports::AgentEndpoint>, AppError> {
+        if let (Some(provisioning), Some(recorded)) = (&self.cfg.provisioning, route) {
+            let route = provisioning
+                .dispatch_route(owner, &self.agent_names(target), recorded)
+                .await?;
+            if let orch_ports::ProvisionedRoute::Private(endpoint) = route {
+                return Ok(endpoint);
+            }
+        }
+        Ok(self
+            .resolve_agent(route.unwrap_or(target))
+            .await?
+            .map(|entry| entry.endpoint))
+    }
+
     /// The ports this service runs on.
     pub fn ports(&self) -> &P {
         &self.ports

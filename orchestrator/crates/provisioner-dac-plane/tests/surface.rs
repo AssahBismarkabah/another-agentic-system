@@ -267,7 +267,7 @@ async fn provision_agent_record_native_port() -> Result<(), Box<dyn std::error::
     use orch_core::AccountId;
     use orch_ports::{
         AgentKind, AgentOwner, AgentProvisioner, AgentState as NativeState, PlatformCredentials,
-        PlatformToken, PlatformTokenFuture, ProvisionError,
+        PlatformToken, PlatformTokenFuture, ProvisionError, ProvisionedRoute,
     };
     use orch_provisioner_dac_plane::DacPlaneProvisioner;
 
@@ -323,6 +323,15 @@ async fn provision_agent_record_native_port() -> Result<(), Box<dyn std::error::
     let first = first?;
     assert_eq!(first, concurrent?);
     assert_eq!(first.name, kind.agent_name(&owner));
+    let route = native.route(&owner, kind, &account).await?;
+    let ProvisionedRoute::Private(Some(endpoint)) = route else {
+        return Err("the provisioned agent has no private endpoint".into());
+    };
+    assert_eq!(endpoint.id.as_str(), first.name);
+    assert!(matches!(
+        native.route(&owner, kind, &other_account).await,
+        Err(ProvisionError::Refused)
+    ));
 
     let other_ready = native.ensure_ready(&other, kind, &other_account).await?;
     assert_ne!(other_ready.name, first.name);
@@ -346,6 +355,10 @@ async fn provision_agent_record_native_port() -> Result<(), Box<dyn std::error::
     native.delete(&owner, kind).await?;
     native.delete(&owner, kind).await?;
     assert_eq!(native.state(&owner, kind).await?, None);
+    assert!(matches!(
+        native.route(&owner, kind, &account).await?,
+        ProvisionedRoute::Private(None)
+    ));
     assert_eq!(native.ensure_ready(&owner, kind, &account).await?, first);
     native.delete(&owner, kind).await?;
     native.delete(&other, kind).await?;
