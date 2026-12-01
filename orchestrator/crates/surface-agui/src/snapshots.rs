@@ -45,10 +45,10 @@
 //! the log, so its size grows with the log, and a very long thread's is not worth its bytes.
 
 use std::collections::HashMap;
-use std::sync::Mutex;
 
 use orch_agui_projection::{Audience, Projector, ThreadMeta};
 use orch_app::{App, AppError};
+use orch_cell::Cell;
 use orch_core::{Event, ThreadId, ThreadRecord, Timestamp};
 use orch_ports::{Ports, Principal};
 
@@ -103,7 +103,7 @@ struct Inner {
 /// The cache: one fold per thread, reused until the log moves past what it holds.
 #[derive(Default)]
 pub(crate) struct Snapshots {
-    inner: Mutex<Inner>,
+    inner: Cell<Inner>,
     hits: std::sync::atomic::AtomicU64,
     misses: std::sync::atomic::AtomicU64,
     evicted: std::sync::atomic::AtomicU64,
@@ -162,8 +162,7 @@ impl Snapshots {
         at_most: i64,
     ) -> Result<Folded, AppError> {
         let key = Key::of(record);
-        let cached = {
-            let mut inner = self.lock();
+        let cached = self.inner.with(|inner| {
             let usable = inner
                 .entries
                 .get(&key.id)
@@ -179,7 +178,7 @@ impl Snapshots {
             } else {
                 None
             }
-        };
+        });
         let (mut projector, after, whole) = match cached {
             Some((seq, projector)) => {
                 self.hits.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -205,7 +204,7 @@ impl Snapshots {
             from_cache = !whole,
             hits = self.hits.load(std::sync::atomic::Ordering::Relaxed),
             misses = self.misses.load(std::sync::atomic::Ordering::Relaxed),
-            held = self.lock().entries.len(),
+            held = self.inner.read(|inner| inner.entries.len()),
             evicted = self.evicted.load(std::sync::atomic::Ordering::Relaxed),
             "a thread's log was folded"
         );
@@ -224,39 +223,32 @@ impl Snapshots {
         if seq > MAX_EVENTS {
             return;
         }
-        let mut inner = self.lock();
-        inner.clock += 1;
-        let used = inner.clock;
-        inner.entries.insert(
-            key.id,
-            Entry {
-                key,
-                seq,
-                projector,
-                used,
-            },
-        );
-        while inner.entries.len() > MAX_THREADS {
-            let Some(oldest) = inner
-                .entries
-                .iter()
-                .min_by_key(|(_, entry)| entry.used)
-                .map(|(id, _)| *id)
-            else {
-                break;
-            };
-            inner.entries.remove(&oldest);
-            self.evicted
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        }
-    }
-
-    fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
-        // A panic elsewhere while the map was held cannot leave it half-written: every operation
-        // on it is one insert or one removal, so what is there is always a whole map.
-        self.inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.inner.with(|inner| {
+            inner.clock += 1;
+            let used = inner.clock;
+            inner.entries.insert(
+                key.id,
+                Entry {
+                    key,
+                    seq,
+                    projector,
+                    used,
+                },
+            );
+            while inner.entries.len() > MAX_THREADS {
+                let Some(oldest) = inner
+                    .entries
+                    .iter()
+                    .min_by_key(|(_, entry)| entry.used)
+                    .map(|(id, _)| *id)
+                else {
+                    break;
+                };
+                inner.entries.remove(&oldest);
+                self.evicted
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+        });
     }
 }
 
