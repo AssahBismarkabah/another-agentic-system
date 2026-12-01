@@ -44,13 +44,12 @@
 //! whose log is longer than [`MAX_EVENTS`] events: a projection holds a record of every message in
 //! the log, so its size grows with the log, and a very long thread's is not worth its bytes.
 
-use std::collections::HashMap;
-
 use orch_agui_projection::{Audience, Projector, ThreadMeta};
 use orch_app::{App, AppError};
-use orch_cell::Cell;
 use orch_core::{Event, ThreadId, ThreadRecord, Timestamp};
 use orch_ports::{Ports, Principal};
+use std::collections::HashMap;
+use tokio::sync::Mutex;
 
 /// Events per page when a log is read.
 pub(crate) const PAGE: u32 = 500;
@@ -103,7 +102,7 @@ struct Inner {
 /// The cache: one fold per thread, reused until the log moves past what it holds.
 #[derive(Default)]
 pub(crate) struct Snapshots {
-    inner: Cell<Inner>,
+    inner: Mutex<Inner>,
     hits: std::sync::atomic::AtomicU64,
     misses: std::sync::atomic::AtomicU64,
     evicted: std::sync::atomic::AtomicU64,
@@ -162,7 +161,8 @@ impl Snapshots {
         at_most: i64,
     ) -> Result<Folded, AppError> {
         let key = Key::of(record);
-        let cached = self.inner.with(|inner| {
+        let cached = {
+            let mut inner = self.inner.lock().await;
             let usable = inner
                 .entries
                 .get(&key.id)
@@ -178,7 +178,7 @@ impl Snapshots {
             } else {
                 None
             }
-        });
+        };
         let (mut projector, after, whole) = match cached {
             Some((seq, projector)) => {
                 self.hits.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -197,6 +197,7 @@ impl Snapshots {
             let _ = projector.apply(event, Audience::Viewer);
         }
         let seq = events.last().map_or(after, |event| event.seq);
+        let held = self.inner.lock().await.entries.len();
         tracing::debug!(
             thread = %record.id,
             from = after,
@@ -204,11 +205,11 @@ impl Snapshots {
             from_cache = !whole,
             hits = self.hits.load(std::sync::atomic::Ordering::Relaxed),
             misses = self.misses.load(std::sync::atomic::Ordering::Relaxed),
-            held = self.inner.read(|inner| inner.entries.len()),
+            held,
             evicted = self.evicted.load(std::sync::atomic::Ordering::Relaxed),
             "a thread's log was folded"
         );
-        self.put(key, seq, projector.clone());
+        self.put(key, seq, projector.clone()).await;
         Ok(Folded {
             projector,
             prefix,
@@ -219,36 +220,35 @@ impl Snapshots {
 
     /// Files a projection of the log at `seq`, evicting the least recently used when the cache is
     /// full. Nothing is filed for a thread with a log longer than [`MAX_EVENTS`].
-    pub(crate) fn put(&self, key: Key, seq: i64, projector: Projector) {
+    pub(crate) async fn put(&self, key: Key, seq: i64, projector: Projector) {
         if seq > MAX_EVENTS {
             return;
         }
-        self.inner.with(|inner| {
-            inner.clock += 1;
-            let used = inner.clock;
-            inner.entries.insert(
-                key.id,
-                Entry {
-                    key,
-                    seq,
-                    projector,
-                    used,
-                },
-            );
-            while inner.entries.len() > MAX_THREADS {
-                let Some(oldest) = inner
-                    .entries
-                    .iter()
-                    .min_by_key(|(_, entry)| entry.used)
-                    .map(|(id, _)| *id)
-                else {
-                    break;
-                };
-                inner.entries.remove(&oldest);
-                self.evicted
-                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            }
-        });
+        let mut inner = self.inner.lock().await;
+        inner.clock += 1;
+        let used = inner.clock;
+        inner.entries.insert(
+            key.id,
+            Entry {
+                key,
+                seq,
+                projector,
+                used,
+            },
+        );
+        while inner.entries.len() > MAX_THREADS {
+            let Some(oldest) = inner
+                .entries
+                .iter()
+                .min_by_key(|(_, entry)| entry.used)
+                .map(|(id, _)| *id)
+            else {
+                break;
+            };
+            inner.entries.remove(&oldest);
+            self.evicted
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
     }
 }
 
@@ -293,5 +293,62 @@ async fn load_events_until<P: Ports>(
         if stop {
             return Ok(all);
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use orch_core::AgentId;
+
+    use super::*;
+
+    fn key(n: u128) -> Key {
+        let id: ThreadId = format!("00000000-0000-4000-8000-{n:012x}").parse().unwrap();
+        let meta = ThreadMeta {
+            thread_id: id,
+            title: String::new(),
+            description: None,
+            target: orch_core::AgentTarget {
+                agent_id: AgentId::new("a"),
+                release: None,
+            },
+            gate: orch_core::GatePolicy::default(),
+            child: None,
+        };
+        Key {
+            id,
+            created_at: Timestamp::UNIX_EPOCH,
+            meta,
+        }
+    }
+
+    fn held(cache: &Snapshots) -> usize {
+        cache.inner.try_lock().unwrap().entries.len()
+    }
+
+    #[tokio::test]
+    async fn put_keeps_the_newest_threads_and_counts_what_it_evicts() {
+        let cache = Snapshots::new();
+        for n in 0..(MAX_THREADS as u128 + 3) {
+            let key = key(n);
+            let projector = Projector::new(key.meta.clone());
+            cache.put(key, 1, projector).await;
+        }
+        assert_eq!(held(&cache), MAX_THREADS);
+        assert_eq!(cache.evicted.load(std::sync::atomic::Ordering::Relaxed), 3);
+        // The three oldest went; the newest stayed.
+        let inner = cache.inner.lock().await;
+        assert!(!inner.entries.contains_key(&key(0).id));
+        assert!(inner.entries.contains_key(&key(MAX_THREADS as u128 + 2).id));
+    }
+
+    #[tokio::test]
+    async fn put_files_nothing_for_a_log_past_the_bound() {
+        let cache = Snapshots::new();
+        let key = key(1);
+        let projector = Projector::new(key.meta.clone());
+        cache.put(key, MAX_EVENTS + 1, projector).await;
+        assert_eq!(held(&cache), 0);
     }
 }
