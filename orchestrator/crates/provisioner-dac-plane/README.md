@@ -1,31 +1,30 @@
 # dac-plane provisioning
 
 This crate implements the orchestrator's `AgentProvisioner` port over dac-plane's public
-Surface API. It is intended for a dedicated tenant with one scoped service principal.
-The port receives the existing orchestrator owner key and kind and uses their standard
-`<kind>-<owner>` name. The Surface API's name uniqueness and command keys converge on one
-record across concurrent requests. The latest retired record determines the next creation key,
-so a retired record can be replaced without replaying its original creation.
+Surface API. Use a dedicated dac-plane tenant with one scoped service principal.
 
-The creator's billing account must match on writes that receive an account. It is fixed at
-creation and is never used as a route identifier or placed in diagnostics. dac-plane stores
-the account. Billing and spending policy belong to the deployment. The orchestrator's
-credential source supplies the scoped service bearer, which the client sends to the configured
-Surface API and the A2A readiness probe's exact card and RPC URLs.
+The provisioner derives the name `<kind>-<owner>` from the agent kind and owner key.
+The Surface API enforces unique active names. Concurrent creation attempts reuse one
+idempotency key. After retirement, the latest retired record determines the next key.
 
-An agent is ready after an authenticated A2A read succeeds on that exact route. Suspension
-reuses the record on resume and stops admission of new work. Deletion retires the record.
-There is no process-local index to rebuild after a restart.
+The provisioner sets the billing account at creation. It checks the account on private
+dispatch and on lifecycle calls that take an account. The billing account stays out of route
+identifiers and diagnostic messages. The deployment sets billing and spending policy.
 
-The dispatcher resolves private endpoints using the stored thread owner and agent kind.
-The provisioner checks the stored billing account and derives the card and JSON-RPC URLs
-from the configured A2A origin, tenant and record. These endpoints stay outside the
-shared registry. The A2A client verifies the exact JSON-RPC URL in each fresh card and
-disables redirects for pinned endpoints. Other provisioners can keep using registry routes.
+The orchestrator supplies a scoped service bearer. The client sends it to the configured
+Surface API and the gateway's exact card and JSON-RPC URLs. An agent is ready once the
+client verifies the card and the endpoint answers an authenticated task probe.
 
-The binary still needs deployment configuration that selects a backend for each owner
-served by the provisioned agent kind. That selection must stay stable across the API
-and workers. Verify a task through the deployed orchestrator with both backends enabled.
+Suspension stops new tasks. Resuming keeps the same agent record. Deletion retires the record.
+
+The dispatcher uses the stored thread owner and the agent kind to resolve a private route.
+The provisioner derives its URLs from the configured gateway origin, tenant, and agent ID.
+The A2A client checks the JSON-RPC URL on every card read and refuses redirects.
+Other provisioners use their usual registry routes.
+
+The [orchestrator configuration reference](../../../docs/api/config.md#dacplaneprovisioner)
+explains how to run dac-plane on its own or assign selected owners to it. Use the same
+configuration on the control plane and workers.
 
 `cargo test -p orch-provisioner-dac-plane` runs the offline checks. The ignored Surface API
 tests exercise the Rust client and native port against a disposable HTTPS deployment.
