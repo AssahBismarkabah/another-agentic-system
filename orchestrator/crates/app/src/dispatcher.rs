@@ -29,6 +29,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::Instrument as _;
 
 use crate::app::sandbox_rejection;
+use crate::provisioning::PrivateProvisioning;
 use crate::{App, AppError, ApplyOutcome, ChildSessionDrop, LateSource, UsageDrop};
 
 mod ask;
@@ -887,8 +888,12 @@ impl<P: Ports, B: RunBindings> Dispatcher<P, B> {
         // thread makes sure that agent is up first, except a stop and a follow, which never wake
         // an agent.
         let route = thread.job.route.clone();
-        // owned, so that the binding may be read again after a wake
-        let lookup_id = route.clone().unwrap_or_else(|| binding.agent_id.clone());
+        // Keep the private tenant routing key out of diagnostic messages.
+        let lookup_id = route
+            .as_ref()
+            .filter(|id| !PrivateProvisioning::is_route(id))
+            .cloned()
+            .unwrap_or_else(|| binding.agent_id.clone());
         let lookup = &lookup_id;
         let wakes = route.is_some()
             && !thread.state.is_terminal()

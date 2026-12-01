@@ -258,6 +258,7 @@ impl Classify for ProvisionError {
 }
 
 /// How a provisioner resolves the route of a thread it owns.
+#[derive(Debug)]
 pub enum ProvisionedRoute {
     /// Use the deployment registry to look up the provisioner's name.
     Registry,

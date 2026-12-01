@@ -584,8 +584,9 @@ as an unauthenticated call), and it never falls back to a token. No key, request
 
 ### `dacPlaneProvisioner`
 
-Use this section to send work for a person's own `coder` to dac-plane. Configure it on the
-control-plane and worker processes. The configured agent's id or alias must be `coder`. Set
+Build the orchestrator with `--features provisioner-dac-plane` to use this section. The feature
+is off by default. Configure it on the control-plane and worker processes to send work for a
+person's own `coder` to dac-plane. See [ADR 0118](../decisions/0118-an-optional-dac-plane-provisioner-for-a-persons-own-coder.md). The configured agent's id or alias must be `coder`. Set
 `auth.mode: jwt` and `auth.jwt.userClaim: sub` so the account comes from the verified identity.
 
 | Key | Meaning |
@@ -606,8 +607,9 @@ platform. A private route keeps its dac-plane tenant after an assignment change.
 tenant's backend configured while its existing threads need it.
 
 The service principal creates and manages records in its own tenant and delegates work through
-A2A. It is the same scoped principal for both HTTPS origins. A person's sign-in token stays at
-the orchestrator. The provisioner records the person's subject as the agent's immutable billing
+A2A. Each deployment uses one tenant and one scoped principal for both HTTPS origins. The
+orchestrator enforces isolation between people within that tenant through the recorded route
+and billing-account checks. A person's sign-in token stays at the orchestrator. The provisioner records the person's subject as the agent's immutable billing
 account and verifies it before using a private route. This reference attributes the agent to a
 spending account. The deployment sets the billing policy.
 

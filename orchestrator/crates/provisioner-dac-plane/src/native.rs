@@ -18,6 +18,8 @@ use crate::{
     DiscoveryError, Error, Profile, expect,
 };
 
+const POLL_INTERVAL: Duration = Duration::from_millis(250);
+
 /// A provisioner scoped to a dedicated dac-plane tenant and its service principal.
 /// The caller must supply an owner from the authenticated orchestrator flow.
 pub struct DacPlaneProvisioner {
@@ -176,7 +178,11 @@ impl DacPlaneProvisioner {
                         .resume(id, &current.etag, &key)
                         .await
                     {
-                        Ok(_) | Err(Error::Status(StatusCode::PRECONDITION_FAILED)) => continue,
+                        Ok(_) => continue,
+                        Err(Error::Status(StatusCode::PRECONDITION_FAILED)) => {
+                            tokio::time::sleep(POLL_INTERVAL).await;
+                            continue;
+                        }
                         Err(error) => return Err(api_error(error)),
                     }
                 }
@@ -185,7 +191,7 @@ impl DacPlaneProvisioner {
             if self.is_routable(&current).await? {
                 return Ok(());
             }
-            tokio::time::sleep(Duration::from_millis(250)).await;
+            tokio::time::sleep(POLL_INTERVAL).await;
         }
     }
 
@@ -248,7 +254,9 @@ impl DacPlaneProvisioner {
             };
             match changed {
                 Ok(_) => return Ok(()),
-                Err(Error::Status(StatusCode::PRECONDITION_FAILED)) => continue,
+                Err(Error::Status(StatusCode::PRECONDITION_FAILED)) => {
+                    tokio::time::sleep(POLL_INTERVAL).await;
+                }
                 Err(error) => return Err(api_error(error)),
             }
         }

@@ -1,7 +1,8 @@
 # dac-plane provisioning
 
 This crate implements the orchestrator's `AgentProvisioner` port over dac-plane's public
-Surface API. Use a dedicated dac-plane tenant with one scoped service principal.
+Surface API. Build the orchestrator with `--features provisioner-dac-plane` to include it.
+Use a dedicated dac-plane tenant with one scoped service principal.
 
 The provisioner derives the name `<kind>-<owner>` from the agent kind and owner key.
 The Surface API enforces unique active names. Concurrent creation attempts reuse one
@@ -26,5 +27,7 @@ The [orchestrator configuration reference](../../../docs/api/config.md#dacplanep
 explains how to run dac-plane on its own or assign selected owners to it. Use the same
 configuration on the control plane and workers.
 
-`cargo test -p orch-provisioner-dac-plane` runs the offline checks. The ignored Surface API
-tests exercise the Rust client and native port against a disposable HTTPS deployment.
+`cargo test -p orch-provisioner-dac-plane` runs the shared provisioner conformance suite
+against a local TLS fixture for the Surface API and A2A gateway. It also exercises a stale
+ETag and rejected billing account or bearer. The ignored Surface API tests exercise the
+Rust client and native port against a disposable HTTPS deployment.

@@ -3354,14 +3354,18 @@ dependencies = [
 name = "orch-provisioner-dac-plane"
 version = "0.1.0"
 dependencies = [
+ "axum",
  "orch-core",
  "orch-ports",
+ "rcgen",
  "reqwest",
+ "rustls",
  "secrecy",
  "serde",
  "serde_json",
  "thiserror",
  "tokio",
+ "tokio-rustls",
  "uuid",
 ]
 
