@@ -20,7 +20,7 @@
 //! without an account.
 
 use orch_cell::Cell;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
@@ -134,6 +134,53 @@ pub struct Provisioning {
     kinds: Vec<AgentKind>,
     ready_timeout: Duration,
     flights: Arc<Flights>,
+}
+
+// Job routes are stored as strings. Use a namespace outside the registry's agent-id
+// alphabet so a private route can never resolve to a public agent.
+const PRIVATE_ROUTE_PREFIX: &str = "private:";
+
+/// An owner-scoped backend alongside the optional registry-backed provisioner.
+#[derive(Clone, Debug)]
+pub struct PrivateProvisioning {
+    pub(crate) backend: Provisioning,
+    owners: BTreeSet<AgentOwner>,
+    scope: uuid::Uuid,
+}
+
+impl PrivateProvisioning {
+    /// Selects the backend for the listed owner keys. An empty list selects all owners.
+    pub fn new(
+        backend: Provisioning,
+        scope: uuid::Uuid,
+        owners: impl IntoIterator<Item = AgentOwner>,
+    ) -> Self {
+        Self {
+            backend,
+            scope,
+            owners: owners.into_iter().collect(),
+        }
+    }
+
+    pub(crate) fn selects(&self, user: &UserId) -> bool {
+        self.owners.is_empty() || self.owners.contains(&Provisioning::owner_of(user))
+    }
+
+    pub(crate) fn is_route(route: &AgentId) -> bool {
+        route.as_str().starts_with(PRIVATE_ROUTE_PREFIX)
+    }
+
+    pub(crate) fn record(&self, agent: AgentId) -> AgentId {
+        AgentId::new(format!("{PRIVATE_ROUTE_PREFIX}{}:{agent}", self.scope))
+    }
+
+    pub(crate) fn route_name<'a>(&self, route: &'a AgentId) -> Option<&'a str> {
+        let (scope, name) = route
+            .as_str()
+            .strip_prefix(PRIVATE_ROUTE_PREFIX)?
+            .split_once(':')?;
+        (scope.parse::<uuid::Uuid>().ok()? == self.scope).then_some(name)
+    }
 }
 
 impl fmt::Debug for Provisioning {

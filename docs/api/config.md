@@ -569,6 +569,41 @@ as an unauthenticated call), and it never falls back to a token. No key, request
 [README](../../orchestrator/crates/platform-credentials-openbao/README.md). **Status: unverified against a live OpenBao or platform**
 (tested against a stand-in of OpenBao and a real TLS listener).
 
+### `dacPlaneProvisioner`
+
+Use this section to send work for a person's own `coder` to dac-plane. Configure it on the
+control-plane and worker processes. The configured agent's id or alias must be `coder`. Set
+`auth.mode: jwt` and `auth.jwt.userClaim: sub` so the account comes from the verified identity.
+
+| Key | Meaning |
+|---|---|
+| `surfaceUrl`, `a2aUrl` | HTTPS origins of the dac-plane Surface API and A2A gateway. |
+| `tenantId` | UUID of the dedicated dac-plane tenant. |
+| `runtimeProviderId`, `environmentProviderId` | UUIDs of the registered runtime and environment providers in that tenant. |
+| `role`, `instructions` | The coding agent's purpose and optional standing instructions. |
+| `bearerTokenFile` | Path to a file containing the current scoped OIDC service bearer. The orchestrator reads it for each request. Keep it current with an external token refresher and replace the file atomically. |
+| `caFile` | Optional PEM certificate for the two dac-plane origins. |
+| `owners` | Owner keys assigned to dac-plane. Required when the platform's `provisioner` is also configured. With only dac-plane configured, omit this key to select all owners. |
+| `requestTimeoutSecs`, `readyTimeoutSecs` | Request and readiness bounds in seconds, defaulting to 5 and 120. |
+
+File paths are relative to the configuration file unless specified as absolute paths. Each
+owner key is the first 24 lowercase hex digits of the SHA-256 of the normalized JWT subject.
+When both backends are configured, new threads for the listed owners use dac-plane and other
+owners use the platform. A recorded private route stays bound to its dac-plane tenant after an
+assignment change. Keep that tenant's backend configured while its existing threads need it.
+
+The service principal creates and manages records in its own tenant and delegates work through
+A2A. It is the same scoped principal for both HTTPS origins. A person's sign-in token stays at
+the orchestrator. The provisioner records the person's subject as the agent's immutable billing
+account and verifies it before using a private route. This reference attributes the agent to a
+spending account. Billing policy is applied outside this integration.
+
+An active record is ready when its authenticated card advertises the expected A2A 1.0 JSON-RPC
+endpoint and that endpoint answers an authenticated, read-only task probe. A suspended record is
+resumed when the orchestrator needs to submit new work. Existing task reads and cancellation
+can use a suspended record. Private dispatch checks the record and its pinned endpoint on each
+use. Review decisions remain in dac-plane.
+
 ### `userToolServers`
 
 *Built 2026-10-14 ([ADR 0046](../decisions/0046-people-add-their-own-mcp-servers-secrets-in-a-credential-broker.md), slice 4a: the section, the composition root and the store), 2026-10-15 (slice 4b: the routes, [`/api/user-tool-servers`](chat-api.yaml) and their servers in `GET /api/tool-servers`) and 2026-10-15 (slice 4c: authorizing an OAuth server, its callback and the Client ID Metadata Document). Attaching a person's server to a thread is the next slice.* People can add **MCP servers of their own** (a URL, and how to authenticate to it), and the orchestrator calls them for the person with a credential it keeps for them. The deployment's own [`toolServers`](#toolservers) stay as they are and a person's are only ever added on top. **Off unless `enabled: true`**: with it off or absent **nothing is built and nothing is opened**, the keys of `secrets` are only checked, and nothing changes. Adding a server also needs the permission [`tools.user.add`](#roles-and-permissions), which no role holds by default.

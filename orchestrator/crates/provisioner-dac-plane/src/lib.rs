@@ -17,7 +17,7 @@ use thiserror::Error;
 use uuid::Uuid;
 
 /// A complete agent profile. Revisions replace the whole profile.
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 pub struct Profile {
     /// Unique name among active agents in the tenant.
     pub name: String,

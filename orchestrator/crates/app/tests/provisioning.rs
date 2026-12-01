@@ -3221,3 +3221,93 @@ async fn dispatch_uses_the_private_owner_route_and_refuses_registry_fallback() {
     );
     worker.shutdown().await;
 }
+
+#[tokio::test]
+async fn two_backends_keep_thread_routes_across_owner_assignment_changes() {
+    let w = World::new();
+    let platform = MemoryProvisioner::new();
+    let private = MemoryProvisioner::new();
+    let scope = uuid::Uuid::now_v7();
+    let config = |selected, scope| AppConfig {
+        stream_poll: Duration::from_millis(100),
+        provisioning: Some(Provisioning::new(
+            platform.clone(),
+            [AgentKind::Coder],
+            BOUND,
+        )),
+        private_provisioning: Some(orch_app::PrivateProvisioning::new(
+            Provisioning::new(PrivateRoutes(private.clone()), [AgentKind::Coder], BOUND),
+            scope,
+            [selected],
+        )),
+        ..AppConfig::default()
+    };
+    let before = w.app_with_directory(config(owner(&alice()), scope), directory_with_own_agents());
+    let alice_task = create(&before, &alice(), "coder", "private thread").await;
+    let bob_task = create(&before, &bob(), "coder", "platform thread").await;
+    assert_eq!(
+        private
+            .state(&owner(&alice()), AgentKind::Coder)
+            .await
+            .unwrap(),
+        Some(AgentState::Ready)
+    );
+    assert_eq!(
+        private
+            .state(&owner(&bob()), AgentKind::Coder)
+            .await
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        platform
+            .state(&owner(&alice()), AgentKind::Coder)
+            .await
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        platform
+            .state(&owner(&bob()), AgentKind::Coder)
+            .await
+            .unwrap(),
+        Some(AgentState::Ready)
+    );
+
+    // A worker with changed assignments still reads the backend recorded by the API process.
+    let after = w.app_with_directory(config(owner(&bob()), scope), directory_with_own_agents());
+    let worker = spawn_dispatcher(&after, fast(), "both");
+    wait_state(&after, &alice(), alice_task.id, ThreadState::Done).await;
+    wait_state(&after, &bob(), bob_task.id, ThreadState::Done).await;
+    worker.shutdown().await;
+    assert_eq!(
+        private
+            .state(&owner(&bob()), AgentKind::Coder)
+            .await
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        platform
+            .state(&owner(&alice()), AgentKind::Coder)
+            .await
+            .unwrap(),
+        None
+    );
+
+    let old_scope = create(&before, &alice(), "coder", "bound to prior tenant").await;
+    let different_tenant = w.app_with_directory(
+        config(owner(&alice()), uuid::Uuid::now_v7()),
+        directory_with_own_agents(),
+    );
+    let worker = spawn_dispatcher(&different_tenant, fast(), "other-tenant");
+    wait_state(
+        &different_tenant,
+        &alice(),
+        old_scope.id,
+        ThreadState::Failed,
+    )
+    .await;
+    worker.shutdown().await;
+    assert_eq!(sent_to(&w).len(), 2);
+}

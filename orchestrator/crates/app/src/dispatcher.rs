@@ -905,7 +905,8 @@ impl<P: Ports, B: RunBindings> Dispatcher<P, B> {
             // Dropping the wait is safe: the wake is a flight of `Provisioning`, which goes on.
             let probed = tokio::time::timeout(
                 self.cfg.own_agent_probe,
-                self.app.ensure_own_agent(&thread.owner, &binding.agent_id),
+                self.app
+                    .ensure_own_agent_on(&thread.owner, &binding.agent_id, route.as_ref()),
             )
             .await;
             match probed {

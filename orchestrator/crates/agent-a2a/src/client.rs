@@ -88,6 +88,8 @@ pub struct A2aConfig {
     /// lists (ADR 0072): the poll that learns a session from an agent that sends no events. Not in
     /// the configuration file.
     pub child_sessions_poll: Duration,
+    /// An additional CA trusted only by the client for endpoint-pinned routes.
+    pub pinned_ca: Option<reqwest::Certificate>,
 }
 
 impl Default for A2aConfig {
@@ -103,6 +105,7 @@ impl Default for A2aConfig {
             fetch_files: None,
             attachment_links: None,
             child_sessions_poll: Duration::from_secs(5),
+            pinned_ca: None,
         }
     }
 }
@@ -257,6 +260,7 @@ impl A2aAgentClient {
             .build()
             .map_err(|e| BuildError(e.without_url().into()))?;
         let pinned_http = base(reqwest::Client::builder())
+            .tls_certs_merge(cfg.pinned_ca.clone())
             .https_only(true)
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(cfg.connect_timeout)
